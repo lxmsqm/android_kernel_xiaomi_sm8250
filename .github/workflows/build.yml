@@ -1,0 +1,198 @@
+name: build-alioth-droidspaces
+
+# 触发：手动 或者 push 到本分支
+on:
+  workflow_dispatch:
+  push:
+    branches: [ android17-aptusitu ]
+
+env:
+  KERNEL_REPO: AstideLabs/android_kernel_xiaomi_sm8250
+  KERNEL_REF: android17-aptusitu
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+
+    steps:
+      - name: 0. 环境信息
+        run: |
+          nproc
+          free -g
+          df -h /
+
+      - name: 1. 拉内核源码
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KERNEL_REPO }}
+          ref: ${{ env.KERNEL_REF }}
+          fetch-depth: 1
+          path: src
+
+      - name: 2. 装依赖（含 clang-15）
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential bc bison flex libssl-dev libelf-dev \
+            cpio rsync python3 curl git kmod zip unzip zstd lz4 \
+            device-tree-compiler \
+            clang-15 lld-15 llvm-15 \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          clang-15 --version | head -1
+          aarch64-linux-gnu-gcc --version | head -1
+
+      - name: 3. 打 Droidspaces non-GKI 补丁（允许失败但要显式警告）
+        run: |
+          set -x
+          cd src
+          BASE="https://raw.githubusercontent.com/ravindu644/Droidspaces-OSS/main/Documentation/resources/kernel-patches/non-GKI"
+          curl -fL -o /tmp/p01.patch "$BASE/01.fix_kernel_panic_in_xt_qtaguid.patch" || true
+          curl -fL -o /tmp/p02.patch "$BASE/02.fix_restore%20cgroup%20file%20prefix%20handling%20.patch" || true
+
+          for p in /tmp/p01.patch /tmp/p02.patch; do
+            [ -s "$p" ] || { echo "::warning::missing $p"; continue; }
+            if git apply --check "$p" 2>/dev/null; then
+              git apply "$p" && echo "applied: $p"
+            elif git apply --3way "$p" 2>/dev/null; then
+              echo "applied(--3way): $p"
+            else
+              echo "::warning::skip $p (does not apply to this tree)"
+            fi
+          done
+
+      - name: 4a. 生成 Droidspaces 配置片段
+        run: |
+          cat > "$RUNNER_TEMP/droidspaces.config" <<'EOF'
+          # MUST HAVE
+          CONFIG_NAMESPACES=y
+          CONFIG_PID_NS=y
+          CONFIG_IPC_NS=y
+          CONFIG_UTS_NS=y
+          CONFIG_NET_NS=y
+          CONFIG_SYSVIPC=y
+          CONFIG_POSIX_MQUEUE=y
+          CONFIG_DEVTMPFS=y
+          # 建议
+          CONFIG_USER_NS=y
+          CONFIG_CGROUP_DEVICE=y
+          CONFIG_SECCOMP=y
+          CONFIG_SECCOMP_FILTER=y
+          # 限额
+          CONFIG_CGROUPS=y
+          CONFIG_CGROUP_SCHED=y
+          CONFIG_FAIR_GROUP_SCHED=y
+          CONFIG_CFS_BANDWIDTH=y
+          CONFIG_CGROUP_PIDS=y
+          CONFIG_CGROUP_FREEZER=y
+          CONFIG_CGROUP_CPUACCT=y
+          CONFIG_MEMCG=y
+          CONFIG_CPUSETS=y
+          CONFIG_MEMCG_SWAP=y
+          # 网络
+          CONFIG_VETH=y
+          CONFIG_BRIDGE=y
+          CONFIG_MACVLAN=y
+          CONFIG_NETFILTER=y
+          CONFIG_NETFILTER_ADVANCED=y
+          CONFIG_NF_CONNTRACK=y
+          CONFIG_NF_NAT=y
+          CONFIG_IP_NF_IPTABLES=y
+          CONFIG_IP_NF_FILTER=y
+          CONFIG_IP_NF_TARGET_MASQUERADE=y
+          CONFIG_NETFILTER_XT_TARGET_MASQUERADE=y
+          CONFIG_NETFILTER_XT_TARGET_TCPMSS=y
+          CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y
+          CONFIG_IP_NF_NAT=y
+          CONFIG_IP6_NF_IPTABLES=y
+          CONFIG_IP6_NF_NAT=y
+          CONFIG_IP6_NF_TARGET_MASQUERADE=y
+          # 文件系统
+          CONFIG_OVERLAY_FS=y
+          CONFIG_BLK_DEV_LOOP=y
+          CONFIG_EXT4_FS=y
+          CONFIG_TMPFS_POSIX_ACL=y
+          CONFIG_TMPFS_XATTR=y
+          CONFIG_TUN=y
+          CONFIG_FUSE_FS=y
+          EOF
+          # 每行必须顶格（heredoc 在 YAML 里有缩进，去掉行首空白）
+          sed -i 's/^[[:space:]]*//' "$RUNNER_TEMP/droidspaces.config"
+          echo "----- 片段 -----"
+          cat "$RUNNER_TEMP/droidspaces.config"
+
+      - name: 4. 配置内核（defconfig + vendor 片段 + Droidspaces 片段）
+        run: |
+          set -e
+          cd src
+          export ARCH=arm64 SUBARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CC=clang-15 LD=ld.lld-15 AR=llvm-ar-15 NM=llvm-nm-15 \
+                 OBJCOPY=llvm-objcopy-15 OBJDUMP=llvm-objdump-15 STRIP=llvm-strip-15 \
+                 HOSTCC=clang-15 HOSTCXX=clang++-15 CLANG_TRIPLE=aarch64-linux-gnu-
+
+          make O=out ARCH=arm64 defconfig
+
+          # 机型的两个片段（原厂 LOCALVERSION / MACH_XIAOMI_ALIOTH 都在里面）
+          scripts/kconfig/merge_config.sh -m -O out \
+            out/.config \
+            arch/arm64/configs/vendor/xiaomi/sm8250-common.config \
+            arch/arm64/configs/vendor/xiaomi/alioth.config \
+            "$RUNNER_TEMP/droidspaces.config"
+
+          make O=out ARCH=arm64 olddefconfig
+
+      - name: 5. 校验关键项（缺了就立刻失败，别白编译）
+        run: |
+          set -e
+          cd src
+          echo "----- 关键 CONFIG -----"
+          fail=0
+          for k in CONFIG_PID_NS CONFIG_IPC_NS CONFIG_SYSVIPC CONFIG_POSIX_MQUEUE CONFIG_DEVTMPFS CONFIG_NET_NS CONFIG_NAMESPACES CONFIG_USER_NS; do
+            v=$(grep -E "^$k=y" out/.config || true)
+            if [ -z "$v" ]; then echo "MISSING: $k"; fail=1; else echo "$v"; fi
+          done
+          echo "----- 附带检查 -----"
+          grep -E '^CONFIG_(CGROUP_PIDS|CGROUP_DEVICE|MEMCG|CPUSETS|CFS_BANDWIDTH|VETH|BRIDGE|OVERLAY_FS|BLK_DEV_LOOP|EXT4_FS|SECCOMP_FILTER)=' out/.config || true
+          grep -E '^# CONFIG_ANDROID_PARANOID_NETWORK' out/.config || echo "ANDROID_PARANOID_NETWORK: 未出现(=未开启，符合预期)"
+          grep -E '^CONFIG_LOCALVERSION' out/.config || true
+          if [ "$fail" = "1" ]; then echo "::error::必需的内核项没打开"; exit 1; fi
+
+      - name: 6. 编译
+        run: |
+          set -e
+          cd src
+          export ARCH=arm64 SUBARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CC=clang-15 LD=ld.lld-15 AR=llvm-ar-15 NM=llvm-nm-15 \
+                 OBJCOPY=llvm-objcopy-15 OBJDUMP=llvm-objdump-15 STRIP=llvm-strip-15 \
+                 HOSTCC=clang-15 HOSTCXX=clang++-15 CLANG_TRIPLE=aarch64-linux-gnu-
+          make -j"$(nproc)" O=out ARCH=arm64 Image Image.gz dtbs 2>&1 | tail -60
+          echo "----- 产物 -----"
+          ls -lh out/arch/arm64/boot/ || true
+          echo "----- vermagic -----"
+          strings out/arch/arm64/boot/Image | grep -m2 -E 'Linux version 4\.19' || true
+
+      - name: 7. 打包（AnyKernel3 + 裸 Image）
+        run: |
+          set -e
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3 ak3
+          rm -rf ak3/.git ak3/modules ak3/README.md
+          sed -i 's/^kernel.string=.*/kernel.string=Droidspaces kernel for alioth (K40)/' ak3/anykernel.sh
+          sed -i 's/^device.name1=.*/device.name1=alioth/' ak3/anykernel.sh
+          sed -i 's/^do.devicecheck=.*/do.devicecheck=1/' ak3/anykernel.sh
+          if [ -f src/out/arch/arm64/boot/Image.gz ]; then cp src/out/arch/arm64/boot/Image.gz ak3/; fi
+          if [ -f src/out/arch/arm64/boot/Image ]; then cp src/out/arch/arm64/boot/Image ak3/; fi
+          mkdir -p out-artifacts
+          (cd ak3 && zip -r -q "$GITHUB_WORKSPACE/out-artifacts/alioth-droidspaces-anykernel3.zip" . -x '*.git*')
+          cp src/out/arch/arm64/boot/Image.gz out-artifacts/ 2>/dev/null || true
+          cp src/out/arch/arm64/boot/Image out-artifacts/ 2>/dev/null || true
+          cp src/out/.config out-artifacts/final.config
+          ls -lh out-artifacts/
+
+      - name: 8. 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: alioth-droidspaces-kernel
+          path: out-artifacts/*
+          retention-days: 30
