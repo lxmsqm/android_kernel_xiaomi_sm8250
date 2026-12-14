@@ -131,7 +131,7 @@ jobs:
                  OBJCOPY=llvm-objcopy-15 OBJDUMP=llvm-objdump-15 STRIP=llvm-strip-15 \
                  HOSTCC=clang-15 HOSTCXX=clang++-15 CLANG_TRIPLE=aarch64-linux-gnu-
           # 厂商老代码（WALT/techpack）在新 clang 下会 -Werror=format 爆掉，官方也用 -Wno-error
-          export KCFLAGS="-Wno-error=format -Wno-error=unused-variable -Wno-error=strict-prototypes -Wno-error=incompatible-function-pointer-types -Wno-error=unused-but-set-variable -Wno-error=sometimes-uninitialized -Wno-error=uninitialized" 
+          export KCFLAGS="-Wno-error=format -Wno-error=unused-variable -Wno-error=strict-prototypes -Wno-error=unused-but-set-variable"
 
           # 真正的构建目标：kona-perf_defconfig（不是顶层 defconfig）
           make O=out ARCH=arm64 vendor/kona-perf_defconfig
@@ -172,7 +172,7 @@ jobs:
                  OBJCOPY=llvm-objcopy-15 OBJDUMP=llvm-objdump-15 STRIP=llvm-strip-15 \
                  HOSTCC=clang-15 HOSTCXX=clang++-15 CLANG_TRIPLE=aarch64-linux-gnu-
           # 厂商老代码（WALT/techpack）在新 clang 下会 -Werror=format 爆掉，官方也用 -Wno-error
-          export KCFLAGS="-Wno-error=format -Wno-error=unused-variable -Wno-error=strict-prototypes -Wno-error=incompatible-function-pointer-types -Wno-error=unused-but-set-variable -Wno-error=sometimes-uninitialized -Wno-error=uninitialized" 
+          export KCFLAGS="-Wno-error=format -Wno-error=unused-variable -Wno-error=strict-prototypes -Wno-error=unused-but-set-variable"
           set +e
           make -j2 O=out ARCH=arm64 Image Image.gz dtbs > /tmp/build.log 2>&1
           rc=$?
