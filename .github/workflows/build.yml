@@ -9,7 +9,7 @@ on:
         required: true
         default: 'all'
         type: choice
-        options: [all, release, c_ui, c_sys, full, min, noxm, forensic]
+        options: [all, release, xmiui, c_ui, c_sys, full, min, noxm, forensic]
   push:
     branches: [ android17-aptusitu ]
 
@@ -164,6 +164,13 @@ jobs:
           CONFIG_MILLET=y
           CONFIG_MI_FRAGMENTION=y
           CONFIG_LSM="lockdown,yama,loadpin,safesetid,integrity,selinux,baseband_guard,smack,tomoyo,apparmor,bpf"
+          EOF
+          fi
+
+          # ---------- C_MIUI_BASE：只开小米基座，不带 MIGT/MILLET/PERF 子项 ----------
+          if [ "$V" = "xmiui" ]; then
+            cat >> "$F" <<'EOF'
+          CONFIG_XIAOMI_MIUI=y
           EOF
           fi
 
