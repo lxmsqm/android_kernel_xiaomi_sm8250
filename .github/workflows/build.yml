@@ -171,7 +171,9 @@ jobs:
           C_SYS=0
           case "$V" in full|forensic|c_sys) C_SYS=1 ;; esac
           if [ "$C_SYS" = "1" ]; then
+            # C_SYS 的开关全在 if XIAOMI_MIUI 内，必须一起开（否则 binder.c 引用不到 helper）
             cat >> "$F" <<'EOF'
+          CONFIG_XIAOMI_MIUI=y
           CONFIG_PERF_HUMANTASK=y
           CONFIG_PERF_CRITICAL_RT_TASK=y
           CONFIG_SF_BINDER=y
