@@ -127,14 +127,14 @@ jobs:
           cd src
           export ARCH=arm64 SUBARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
-          export CC=clang-15 LD=ld.lld-15 AR=llvm-ar-15 NM=llvm-nm-15 \
-                 OBJCOPY=llvm-objcopy-15 OBJDUMP=llvm-objdump-15 STRIP=llvm-strip-15 \
-                 HOSTCC=clang-15 HOSTCXX=clang++-15 CLANG_TRIPLE=aarch64-linux-gnu-
+          # 注意：内核 Makefile 里 CC = $(CROSS_COMPILE)gcc 会盖掉环境变量，
+          # 必须作为 make 参数传进去才生效
+          MK="CC=clang-15 LD=ld.lld-15 AR=llvm-ar-15 NM=llvm-nm-15 OBJCOPY=llvm-objcopy-15 OBJDUMP=llvm-objdump-15 STRIP=llvm-strip-15 HOSTCC=clang-15 HOSTCXX=clang++-15 CLANG_TRIPLE=aarch64-linux-gnu-"
           # 厂商老代码（WALT/techpack）在新 clang 下会 -Werror=format 爆掉，官方也用 -Wno-error
-          export KCFLAGS="-Wno-error=format -Wno-error=unused-variable -Wno-error=strict-prototypes -Wno-error=unused-but-set-variable"
+          export KCFLAGS="-Wno-error"
 
           # 真正的构建目标：kona-perf_defconfig（不是顶层 defconfig）
-          make O=out ARCH=arm64 vendor/kona-perf_defconfig
+          make O=out ARCH=arm64 $MK vendor/kona-perf_defconfig
 
           # 机型的片段（存在才 merge）
           FRAGS=""
@@ -144,7 +144,7 @@ jobs:
           done
           scripts/kconfig/merge_config.sh -m -O out out/.config $FRAGS "$RUNNER_TEMP/droidspaces.config"
 
-          make O=out ARCH=arm64 olddefconfig
+          make O=out ARCH=arm64 $MK olddefconfig
 
       - name: 5. 校验关键项（缺了就立刻失败，别白编译）
         run: |
@@ -160,6 +160,8 @@ jobs:
           grep -E '^CONFIG_(CGROUP_PIDS|CGROUP_DEVICE|MEMCG|CPUSETS|CFS_BANDWIDTH|VETH|BRIDGE|OVERLAY_FS|BLK_DEV_LOOP|EXT4_FS|SECCOMP_FILTER)=' out/.config || true
           grep -E '^# CONFIG_ANDROID_PARANOID_NETWORK' out/.config || echo "ANDROID_PARANOID_NETWORK: 未出现(=未开启，符合预期)"
           grep -E '^CONFIG_LOCALVERSION' out/.config || true
+          echo "----- 编译器识别 -----"
+          grep -E '^CONFIG_(CC_IS_CLANG|CC_IS_GCC|CLANG_VERSION|GCC_VERSION)=' out/.config || true
           if [ "$fail" = "1" ]; then echo "::error::必需的内核项没打开"; exit 1; fi
 
       - name: 6. 编译
@@ -168,13 +170,13 @@ jobs:
           cd src
           export ARCH=arm64 SUBARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
-          export CC=clang-15 LD=ld.lld-15 AR=llvm-ar-15 NM=llvm-nm-15 \
-                 OBJCOPY=llvm-objcopy-15 OBJDUMP=llvm-objdump-15 STRIP=llvm-strip-15 \
-                 HOSTCC=clang-15 HOSTCXX=clang++-15 CLANG_TRIPLE=aarch64-linux-gnu-
+          # 注意：内核 Makefile 里 CC = $(CROSS_COMPILE)gcc 会盖掉环境变量，
+          # 必须作为 make 参数传进去才生效
+          MK="CC=clang-15 LD=ld.lld-15 AR=llvm-ar-15 NM=llvm-nm-15 OBJCOPY=llvm-objcopy-15 OBJDUMP=llvm-objdump-15 STRIP=llvm-strip-15 HOSTCC=clang-15 HOSTCXX=clang++-15 CLANG_TRIPLE=aarch64-linux-gnu-"
           # 厂商老代码（WALT/techpack）在新 clang 下会 -Werror=format 爆掉，官方也用 -Wno-error
-          export KCFLAGS="-Wno-error=format -Wno-error=unused-variable -Wno-error=strict-prototypes -Wno-error=unused-but-set-variable"
+          export KCFLAGS="-Wno-error"
           set +e
-          make -j2 O=out ARCH=arm64 Image Image.gz dtbs > /tmp/build.log 2>&1
+          make -j2 O=out ARCH=arm64 $MK Image Image.gz dtbs > /tmp/build.log 2>&1
           rc=$?
           echo "make exit code = $rc"
           if [ "$rc" -ne 0 ]; then
