@@ -98,6 +98,9 @@ jobs:
           CONFIG_POSIX_MQUEUE=y
           CONFIG_DEVTMPFS=y
           EOF
+          # REKERNEL 的 frozen_task_group 与 XIAOMI_MIUI/MILLET 冲突（设备上也是 n）
+          echo '# CONFIG_REKERNEL is not set' >> "$F"
+          echo '# CONFIG_REKERNEL_NETWORK is not set' >> "$F"
 
           # ---- 扩展项（min 变体不加，用来二分 cgroup/user_ns 方向）----
           if [ "$V" != "min" ]; then
