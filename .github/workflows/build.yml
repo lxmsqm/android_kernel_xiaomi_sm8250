@@ -131,7 +131,8 @@ jobs:
                  OBJCOPY=llvm-objcopy-15 OBJDUMP=llvm-objdump-15 STRIP=llvm-strip-15 \
                  HOSTCC=clang-15 HOSTCXX=clang++-15 CLANG_TRIPLE=aarch64-linux-gnu-
 
-          make O=out ARCH=arm64 defconfig
+          # 真正的构建目标：kona-perf_defconfig（不是顶层 defconfig）
+          make O=out ARCH=arm64 vendor/kona-perf_defconfig
 
           # 机型的片段（存在才 merge）
           FRAGS=""
@@ -205,8 +206,11 @@ jobs:
           ls -lh out-artifacts/
 
       - name: 8. 上传产物
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: alioth-droidspaces-kernel
-          path: out-artifacts/*
+          path: |
+            out-artifacts/*
+            src/out/.config
           retention-days: 30
