@@ -170,12 +170,19 @@ jobs:
                  OBJCOPY=llvm-objcopy-15 OBJDUMP=llvm-objdump-15 STRIP=llvm-strip-15 \
                  HOSTCC=clang-15 HOSTCXX=clang++-15 CLANG_TRIPLE=aarch64-linux-gnu-
           set +e
-          make -j"$(nproc)" O=out ARCH=arm64 Image Image.gz dtbs > /tmp/build.log 2>&1
+          make -j2 O=out ARCH=arm64 Image Image.gz dtbs > /tmp/build.log 2>&1
           rc=$?
-          tail -80 /tmp/build.log
-          set -e
           echo "make exit code = $rc"
-          if [ "$rc" -ne 0 ]; then echo "::error::make failed rc=$rc"; exit 1; fi
+          if [ "$rc" -ne 0 ]; then
+            echo "----- 失败：完整错误上下文 -----"
+            grep -n -B3 -A10 -iE 'error:|Error 1|Error 2|fatal error|undefined reference|No rule to make' /tmp/build.log | tail -150 || true
+            echo "----- build.log 最后 30 行 -----"
+            tail -30 /tmp/build.log || true
+            echo "::error::make failed rc=$rc"
+            exit 1
+          fi
+          set -e
+          tail -20 /tmp/build.log
           for f in out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz ; do
             if [ ! -s "$f" ]; then echo "::error::missing $f"; exit 1; fi
             sz=$(stat -c%s "$f")
@@ -205,12 +212,20 @@ jobs:
           if [ ! -s out-artifacts/Image.gz ]; then echo "::error::no Image.gz in artifacts"; exit 1; fi
           ls -lh out-artifacts/
 
-      - name: 8. 上传产物
+      - name: 8a. 上传编译日志（总是）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: /tmp/build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: 8b. 上传产物
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: alioth-droidspaces-kernel
-          path: |
-            out-artifacts/*
-            src/out/.config
+          path: out-artifacts/*
+          if-no-files-found: ignore
           retention-days: 30
