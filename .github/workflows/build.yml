@@ -7,8 +7,8 @@ on:
     branches: [ android17-aptusitu ]
 
 env:
-  KERNEL_REPO: AstideLabs/android_kernel_xiaomi_sm8250
-  KERNEL_REF: android17-aptusitu
+  KERNEL_REPO: KirinNova/android_kernel_xiaomi_sm8250
+  KERNEL_REF: v20260417-c0fd5eb8
 
 jobs:
   build:
@@ -133,12 +133,13 @@ jobs:
 
           make O=out ARCH=arm64 defconfig
 
-          # 机型的两个片段（原厂 LOCALVERSION / MACH_XIAOMI_ALIOTH 都在里面）
-          scripts/kconfig/merge_config.sh -m -O out \
-            out/.config \
-            arch/arm64/configs/vendor/xiaomi/sm8250-common.config \
-            arch/arm64/configs/vendor/xiaomi/alioth.config \
-            "$RUNNER_TEMP/droidspaces.config"
+          # 机型的片段（存在才 merge）
+          FRAGS=""
+          for f in arch/arm64/configs/vendor/xiaomi/sm8250-common.config \
+                   arch/arm64/configs/vendor/xiaomi/alioth.config ; do
+            if [ -f "$f" ]; then FRAGS="$FRAGS $f"; else echo "::warning::missing fragment $f"; fi
+          done
+          scripts/kconfig/merge_config.sh -m -O out out/.config $FRAGS "$RUNNER_TEMP/droidspaces.config"
 
           make O=out ARCH=arm64 olddefconfig
 
@@ -167,9 +168,21 @@ jobs:
           export CC=clang-15 LD=ld.lld-15 AR=llvm-ar-15 NM=llvm-nm-15 \
                  OBJCOPY=llvm-objcopy-15 OBJDUMP=llvm-objdump-15 STRIP=llvm-strip-15 \
                  HOSTCC=clang-15 HOSTCXX=clang++-15 CLANG_TRIPLE=aarch64-linux-gnu-
-          make -j"$(nproc)" O=out ARCH=arm64 Image Image.gz dtbs 2>&1 | tail -60
+          set +e
+          make -j"$(nproc)" O=out ARCH=arm64 Image Image.gz dtbs > /tmp/build.log 2>&1
+          rc=$?
+          tail -80 /tmp/build.log
+          set -e
+          echo "make exit code = $rc"
+          if [ "$rc" -ne 0 ]; then echo "::error::make failed rc=$rc"; exit 1; fi
+          for f in out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz ; do
+            if [ ! -s "$f" ]; then echo "::error::missing $f"; exit 1; fi
+            sz=$(stat -c%s "$f")
+            echo "$f = $sz bytes"
+            if [ "$sz" -lt 5000000 ]; then echo "::error::$f too small ($sz bytes)"; exit 1; fi
+          done
           echo "----- 产物 -----"
-          ls -lh out/arch/arm64/boot/ || true
+          ls -lh out/arch/arm64/boot/
           echo "----- vermagic -----"
           strings out/arch/arm64/boot/Image | grep -m2 -E 'Linux version 4\.19' || true
 
@@ -188,6 +201,7 @@ jobs:
           cp src/out/arch/arm64/boot/Image.gz out-artifacts/ 2>/dev/null || true
           cp src/out/arch/arm64/boot/Image out-artifacts/ 2>/dev/null || true
           cp src/out/.config out-artifacts/final.config
+          if [ ! -s out-artifacts/Image.gz ]; then echo "::error::no Image.gz in artifacts"; exit 1; fi
           ls -lh out-artifacts/
 
       - name: 8. 上传产物
